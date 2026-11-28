@@ -17,10 +17,13 @@ stdenv.mkDerivation {
     runHook postBuild
   '';
 
+  # modules_install runs the kernel's signing/digest step (kernelModuleMakeFlags
+  # sets cmd_sign on NixOS) and compresses, like any other external module.
   installPhase = ''
     runHook preInstall
-    install -Dm444 linux/onecurve.ko \
-      $out/lib/modules/${kernel.modDirVersion}/kernel/drivers/input/misc/onecurve.ko
+    make -C ${kernel.dev}/lib/modules/${kernel.modDirVersion}/build \
+      M=$PWD/linux ${lib.escapeShellArgs kernelModuleMakeFlags} \
+      INSTALL_MOD_PATH=$out modules_install
     runHook postInstall
   '';
 
