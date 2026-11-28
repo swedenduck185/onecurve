@@ -1,0 +1,2 @@
+obj-m += onecurve.o
+onecurve-y := onecurve_main.o oc_core.o oc_soft.o
