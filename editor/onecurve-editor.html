@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>OneCurve editor</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#0e1013; --panel:#161a1f; --line:#262c34; --text:#d7dde4; --dim:#7d8894; --acc:#7fb4ff; --pt:#ffd27f; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 system-ui, sans-serif; display:flex; height:100vh; }
+  aside { width:300px; padding:18px; background:var(--panel); border-right:1px solid var(--line); overflow:auto; }
+  main { flex:1; display:flex; flex-direction:column; min-width:0; }
+  h1 { font-size:16px; margin:0 0 4px; letter-spacing:.5px; }
+  p.sub { color:var(--dim); margin:0 0 16px; font-size:12px; }
+  label { display:block; color:var(--dim); font-size:12px; margin:10px 0 3px; }
+  input, select { width:100%; background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 8px; font:inherit; }
+  button { background:var(--bg); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:7px 10px; font:inherit; cursor:pointer; }
+  button:hover { border-color:var(--acc); }
+  button.primary { background:var(--acc); color:#08111f; border-color:var(--acc); font-weight:600; }
+  .row { display:flex; gap:8px; margin-top:12px; }
+  .row > * { flex:1; }
+  #bar { display:flex; gap:8px; align-items:center; padding:10px 14px; border-bottom:1px solid var(--line); color:var(--dim); font-size:12px; }
+  #bar .sp { flex:1; }
+  #wrap { flex:1; position:relative; min-height:0; }
+  canvas { position:absolute; inset:0; width:100%; height:100%; cursor:crosshair; }
+  #drop { position:absolute; inset:0; display:none; align-items:center; justify-content:center; background:#0e1013cc; font-size:18px; border:2px dashed var(--acc); }
+  .hint { color:var(--dim); font-size:12px; margin-top:14px; }
+  code { background:var(--bg); padding:1px 4px; border-radius:4px; }
+  #status { color:var(--dim); font-size:12px; margin-top:10px; min-height:1.4em; }
+</style>
+</head>
+<body>
+<aside>
+  <h1>OneCurve</h1>
+  <p class="sub">One curve, identical on Windows and Linux.</p>
+  <label>Name</label><input id="name" value="my curve">
+  <div class="row">
+    <div><label>Mouse DPI</label><input id="dpi" type="number" value="1600"></div>
+    <div><label>Polling Hz</label><input id="rate" type="number" value="1000"></div>
+  </div>
+  <div class="row">
+    <div><label>Sensitivity</label><input id="sens" type="number" step="0.01" value="1"></div>
+    <div><label>Speed</label><select id="mode"><option>whole</option><option>max</option><option>separate</option></select></div>
+  </div>
+  <label>Table y means</label>
+  <select id="out"><option value="sensitivity">sensitivity multiplier</option><option value="velocity">output speed</option></select>
+  <div class="row">
+    <button id="open">Open .ocp</button>
+    <button id="save" class="primary">Save .ocp</button>
+  </div>
+  <div class="row">
+    <button id="smooth">Smooth</button>
+    <button id="reset">New S-curve</button>
+  </div>
+  <div id="status"></div>
+  <p class="hint">Drag points. Double-click to add, right-click to delete. x = speed in counts per report-ms at your mouse DPI.</p>
+  <p class="hint">Then on both systems: <code>onecurve apply my.ocp</code> and check that <code>onecurve status</code> shows the same fingerprint.</p>
+  <p class="hint">Other settings in a loaded file (ratios, rotation, …) are kept as-is.</p>
+  <input id="file" type="file" accept=".ocp,.txt" hidden>
+</aside>
+<main>
+  <div id="bar"><span id="readout">move over the graph</span><span class="sp"></span>
+    <label style="margin:0"><input id="showvel" type="checkbox" style="width:auto"> show output speed</label></div>
+  <div id="wrap"><canvas id="cv"></canvas><div id="drop">drop a .ocp profile</div></div>
+</main>
+<script>
+"use strict";
+let pts = [], extra = [], vel = false, drag = -1;
+const $ = id => document.getElementById(id);
+const cv = $("cv"), ctx = cv.getContext("2d");
+
+function sCurve() {
+  pts = [];
+  const lo = 0.2, hi = 0.67, a = 20, b = 90;
+  pts.push([0, lo]);
+  for (let i = 0; i <= 20; i++) {
+    const x = a + (b - a) * i / 20, t = i / 20;
+    pts.push([x, lo + (hi - lo) * t * t * (3 - 2 * t)]);
+  }
+  pts.push([140, hi]);
+}
+
+function lerp(x) {           // what the driver does between points (and past the ends)
+  if (pts.length < 2) return pts.length ? pts[0][1] : 1;
+  if (x <= pts[0][0]) return pts[0][1];
+  let i = 1;
+  while (i < pts.length - 1 && x > pts[i][0]) i++;
+  const [x0, y0] = pts[i - 1], [x1, y1] = pts[i];
+  const t = (x - x0) / (x1 - x0), y = y0 + t * (y1 - y0);
+  return t > 1 ? ((y1 > y0) ? Math.max(y, y1) : Math.min(y, y1)) : y;
+}
+
+function range() {
+  const xmax = Math.max(10, ...pts.map(p => p[0])) * 1.15;
+  const ys = [];
+  for (let k = 0; k <= 200; k++) { const x = xmax * k / 200; ys.push(yAt(x)); }
+  for (const p of pts) ys.push(vel ? p[0] * sensAt(p) : p[1]);
+  const ymax = Math.max(...ys) * 1.15 || 1;
+  return { xmax, ymax };
+}
+function sensAt(p) { return $("out").value === "velocity" ? p[1] / Math.max(p[0], 1e-9) : p[1]; }
+function yAt(x) {
+  const y = lerp(x);
+  const s = $("out").value === "velocity" ? y / Math.max(x, 1e-9) : y;
+  return vel ? x * s : y;
+}
+
+let R, pad = 46;
+function toPx(x, y) { return [pad + x / R.xmax * (cv.width - 2 * pad), cv.height - pad - y / R.ymax * (cv.height - 2 * pad)]; }
+function fromPx(px, py) { return [(px - pad) / (cv.width - 2 * pad) * R.xmax, (cv.height - pad - py) / (cv.height - 2 * pad) * R.ymax]; }
+
+function draw() {
+  const dpr = devicePixelRatio || 1, r = cv.getBoundingClientRect();
+  cv.width = r.width * dpr; cv.height = r.height * dpr;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  pad = 46 * dpr;
+  R = range();
+  ctx.fillStyle = "#0e1013"; ctx.fillRect(0, 0, cv.width, cv.height);
+  ctx.font = `${11 * dpr}px system-ui`; ctx.fillStyle = "#7d8894"; ctx.strokeStyle = "#1e232a"; ctx.lineWidth = 1;
+  for (let i = 0; i <= 10; i++) {
+    const x = R.xmax * i / 10, y = R.ymax * i / 10;
+    let [px] = toPx(x, 0); ctx.beginPath(); ctx.moveTo(px, pad); ctx.lineTo(px, cv.height - pad); ctx.stroke();
+    ctx.fillText(x.toFixed(x < 10 ? 1 : 0), px - 8 * dpr, cv.height - pad + 16 * dpr);
+    let [, py] = toPx(0, y); ctx.beginPath(); ctx.moveTo(pad, py); ctx.lineTo(cv.width - pad, py); ctx.stroke();
+    ctx.fillText(y.toFixed(R.ymax < 3 ? 2 : 1), 6 * dpr, py + 4 * dpr);
+  }
+  ctx.fillText("speed (counts/ms)", cv.width / 2 - 40 * dpr, cv.height - 10 * dpr);
+  ctx.save(); ctx.translate(14 * dpr, pad - 12 * dpr); ctx.fillText(vel ? "output speed" : ($("out").value === "velocity" ? "table y (output speed)" : "sensitivity"), 0, 0); ctx.restore();
+  ctx.strokeStyle = "#7fb4ff"; ctx.lineWidth = 2 * dpr; ctx.beginPath();
+  for (let k = 0; k <= 600; k++) {
+    const x = R.xmax * k / 600, [px, py] = toPx(x, yAt(x));
+    k ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+  }
+  ctx.stroke();
+  if (!vel) {
+    ctx.fillStyle = "#ffd27f";
+    for (const p of pts) { const [px, py] = toPx(p[0], p[1]); ctx.beginPath(); ctx.arc(px, py, 4 * dpr, 0, 7); ctx.fill(); }
+  }
+}
+
+function nearest(px, py) {
+  let best = -1, bd = 1e9;
+  pts.forEach((p, i) => { const [x, y] = toPx(p[0], p[1]); const d = Math.hypot(x - px, y - py); if (d < bd) { bd = d; best = i; } });
+  return bd < 12 * (devicePixelRatio || 1) ? best : -1;
+}
+function evPos(e) { const r = cv.getBoundingClientRect(), d = devicePixelRatio || 1; return [(e.clientX - r.left) * d, (e.clientY - r.top) * d]; }
+
+cv.addEventListener("mousedown", e => { if (vel || e.button) return; drag = nearest(...evPos(e)); });
+addEventListener("mouseup", () => { drag = -1; });
+cv.addEventListener("mousemove", e => {
+  const [px, py] = evPos(e), [x] = fromPx(px, py);
+  if (drag >= 0) {
+    let [nx, ny] = fromPx(px, py);
+    const lo = drag ? pts[drag - 1][0] + 1e-3 : 0, hi = drag < pts.length - 1 ? pts[drag + 1][0] - 1e-3 : 1e6;
+    pts[drag] = [Math.min(Math.max(nx, lo), hi), Math.max(ny, 0)];
+    draw();
+  }
+  const s = $("out").value === "velocity" ? lerp(x) / Math.max(x, 1e-9) : lerp(x);
+  const sens = +$("sens").value || 1;
+  $("readout").textContent = `${x.toFixed(2)} counts/ms  →  sensitivity ${(s).toFixed(4)}  →  ${(x * s * sens).toFixed(2)} counts out per ms`;
+});
+cv.addEventListener("dblclick", e => {
+  if (vel) return;
+  const [x, y] = fromPx(...evPos(e));
+  if (pts.length >= 257) return status("257 points is the maximum");
+  pts.push([Math.max(x, 0), Math.max(y, 0)]); pts.sort((a, b) => a[0] - b[0]); dedupe(); draw();
+});
+cv.addEventListener("contextmenu", e => {
+  e.preventDefault();
+  const i = nearest(...evPos(e));
+  if (i >= 0 && pts.length > 2) { pts.splice(i, 1); draw(); }
+});
+function dedupe() { pts = pts.filter((p, i) => !i || p[0] > pts[i - 1][0]); }
+function status(m) { $("status").textContent = m; }
+
+$("showvel").onchange = e => { vel = e.target.checked; draw(); };
+["out", "sens"].forEach(id => $(id).addEventListener("input", draw));
+$("reset").onclick = () => { sCurve(); draw(); };
+$("smooth").onclick = () => {   // gentle 3-point smoothing of the interior y values
+  const ys = pts.map(p => p[1]);
+  for (let i = 1; i < pts.length - 1; i++) pts[i][1] = (ys[i - 1] + 2 * ys[i] + ys[i + 1]) / 4;
+  draw();
+};
+
+function fmt(v) { return (+v.toPrecision(8)).toString(); }
+function toText() {
+  const L = [];
+  L.push("# OneCurve profile (made with onecurve-editor). Apply the same file on Windows and Linux:");
+  L.push("#   onecurve apply <this file>");
+  L.push(`name = ${$("name").value}`);
+  L.push(`mouse_dpi = ${+$("dpi").value || 0}`);
+  L.push(`polling_rate = ${+$("rate").value || 1000}`);
+  L.push(`speed = ${$("mode").value}`);
+  L.push(`sens = ${fmt(+$("sens").value || 1)}`);
+  for (const l of extra) L.push(l);
+  L.push("curve = table");
+  L.push(`table_output = ${$("out").value}`);
+  L.push("points:");
+  for (const p of pts) L.push(`  ${fmt(p[0])} ${fmt(p[1])}`);
+  L.push("end", "");
+  return L.join("\n");
+}
+$("save").onclick = () => {
+  if (pts.length < 2) return status("need at least 2 points");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([toText()], { type: "text/plain" }));
+  a.download = ($("name").value || "curve").replace(/[^\w.-]+/g, "_") + ".ocp";
+  a.click();
+  status("saved — apply it on both systems");
+};
+
+function load(text) {
+  const keep = new Set(["name", "mouse_dpi", "polling_rate", "speed", "sens", "curve", "table_output", "note"]);
+  let inPts = false, np = [], ex = [];
+  for (let raw of text.split(/\r?\n/)) {
+    const line = raw.replace(/#.*/, "").trim();
+    if (!line) continue;
+    if (line === "points:") { inPts = true; continue; }
+    if (line === "points_y:") { status("per-axis Y table not editable here; it was dropped"); inPts = "y"; continue; }
+    if (inPts) { if (line === "end") { inPts = false; continue; } if (inPts === true) { const [x, y] = line.split(/[\s,;]+/).map(Number); np.push([x, y]); } continue; }
+    const m = line.match(/^([\w]+)\s*=\s*(.*)$/); if (!m) continue;
+    const [, k, v] = m;
+    if (k === "name") $("name").value = v;
+    else if (k === "mouse_dpi") $("dpi").value = v;
+    else if (k === "polling_rate") $("rate").value = v;
+    else if (k === "speed") $("mode").value = v;
+    else if (k === "sens") $("sens").value = v;
+    else if (k === "table_output") $("out").value = v;
+    else if (!keep.has(k) && !k.endsWith("_y")) ex.push(`${k} = ${v}`);
+  }
+  if (np.length >= 2) pts = np;
+  extra = ex;
+  draw();
+  status(`loaded ${pts.length} points`);
+}
+$("open").onclick = () => $("file").click();
+$("file").onchange = e => { const f = e.target.files[0]; if (f) f.text().then(load); };
+addEventListener("dragover", e => { e.preventDefault(); $("drop").style.display = "flex"; });
+addEventListener("dragleave", e => { if (e.target === $("drop")) $("drop").style.display = "none"; });
+addEventListener("drop", e => { e.preventDefault(); $("drop").style.display = "none"; const f = e.dataTransfer.files[0]; if (f) f.text().then(load); });
+addEventListener("resize", draw);
+sCurve(); draw();
+</script>
+</body>
+</html>

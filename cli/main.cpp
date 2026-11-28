@@ -30,6 +30,12 @@
 #endif
 
 static const char* VERSION = "1.0.0";
+#ifdef OC_EMBED
+#include "embedded_profile.h"   // generated: static const char OC_EMBEDDED_PROFILE[]
+#else
+static const char* OC_EMBEDDED_PROFILE = nullptr;
+#endif
+static bool g_embedded_fallback = false;
 static FILE* g_out = stdout;
 static FILE* g_log = nullptr;
 
@@ -227,7 +233,13 @@ static int cmd_apply(const std::string& path, bool only_if_different)
 {
     oc_profile p;
     std::string err;
-    if (!ocp::load(path, p, err)) { say("error: %s\n", err.c_str()); return 1; }
+    if (!ocp::load(path, p, err)) {
+        if (!(g_embedded_fallback && OC_EMBEDDED_PROFILE)) { say("error: %s\n", err.c_str()); return 1; }
+        std::istringstream in(OC_EMBEDDED_PROFILE);
+        std::string err2;
+        if (!ocp::parse(in, p, err2)) { say("error: %s; built-in profile also failed: %s\n", err.c_str(), err2.c_str()); return 1; }
+        say("note: %s; using the built-in copy of the profile\n", err.c_str());
+    }
     if (only_if_different) {
         backend_state st = read_driver();
         if (st.ok && st.exact && !std::memcmp(&st.cfg, &p.cfg, sizeof(p.cfg))) {
@@ -425,8 +437,14 @@ int main(int argc, char** argv)
         std::wstring m = me;
         std::wstring base = m.substr(m.find_last_of(L'\\') + 1);
         if (!_wcsicmp(base.c_str(), L"ra-apply-silent.exe") || !_wcsicmp(base.c_str(), L"ra-apply.exe")) {
-            std::wstring pd = program_data_dir() + L"\\active.ocp";
-            a = { "--quiet", "apply", "--if-different", std::string(pd.begin(), pd.end()) };
+            // profile next to the exe first (always readable by the task), then ProgramData
+            std::wstring dir = m.substr(0, m.find_last_of(L'\\'));
+            std::wstring prof = dir + L"\\onecurve.ocp";
+            if (GetFileAttributesW(prof.c_str()) == INVALID_FILE_ATTRIBUTES) prof = program_data_dir() + L"\\active.ocp";
+            std::wstring logs = dir + L"\\..\\logs";
+            std::wstring log = (GetFileAttributesW(logs.c_str()) != INVALID_FILE_ATTRIBUTES) ? logs + L"\\onecurve.log" : program_data_dir() + L"\\onecurve.log";
+            a = { "--log", std::string(log.begin(), log.end()), "--quiet", "apply", "--if-different", std::string(prof.begin(), prof.end()) };
+            g_embedded_fallback = true;
         }
     }
 #endif

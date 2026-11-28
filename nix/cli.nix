@@ -19,6 +19,7 @@ stdenv.mkDerivation {
     runHook preInstall
     install -Dm755 onecurve $out/bin/onecurve
     install -Dm644 -t $out/share/onecurve/profiles profiles/*.ocp
+    install -Dm644 -t $out/share/onecurve editor/onecurve-editor.html README.md docs/VERIFICATION.md
     runHook postInstall
   '';
 
