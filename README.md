@@ -209,7 +209,7 @@ and counters.
 **NixOS** (flake):
 
 ```nix
-inputs.onecurve.url = "github:<owner>/onecurve";
+inputs.onecurve.url = "github:swedenduck185/onecurve";
 # in your configuration:
 imports = [ inputs.onecurve.nixosModules.default ];
 services.onecurve = { enable = true; profile = ./my-curve.ocp; };
