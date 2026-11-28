@@ -25,6 +25,7 @@ in
     # Two curve modules would stack their acceleration.
     boot.blacklistedKernelModules = [ "yeetmouse" "leetmouse" ];
     environment.systemPackages = [ cli ];
+    environment.pathsToLink = [ "/share/onecurve" ];
 
     systemd.services.onecurve = lib.mkIf (cfg.profile != null) {
       description = "Load the OneCurve mouse curve";

@@ -287,7 +287,7 @@ static struct miscdevice oc_misc = {
 	.minor = MISC_DYNAMIC_MINOR,
 	.name = "onecurve",
 	.fops = &oc_fops,
-	.mode = 0600,
+	.mode = 0644,	/* anyone may read the active curve; writing needs root */
 };
 
 /* ------------------------------------------------------------ sysfs info */
