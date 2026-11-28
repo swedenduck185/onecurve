@@ -34,7 +34,9 @@ in
       serviceConfig = {
         Type = "oneshot";
         RemainAfterExit = true;
-        ExecStartPre = "${pkgs.kmod}/bin/modprobe onecurve";
+        # "-": boot.kernelModules already loads it; before the first reboot
+        # modprobe looks in the booted generation and cannot find it.
+        ExecStartPre = "-${pkgs.kmod}/bin/modprobe onecurve";
         ExecStart = "${cli}/bin/onecurve apply ${cfg.profile}";
       };
       restartTriggers = [ cfg.profile ];
