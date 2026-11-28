@@ -16,6 +16,7 @@
 
 #include "oc_profile.hpp"
 #include "oc_import.hpp"
+#include "oc_compare.hpp"
 
 #ifdef _WIN32
 #include "oc_rawaccel.hpp"
@@ -29,7 +30,7 @@
 #include <errno.h>
 #endif
 
-static const char* VERSION = "1.0.0";
+static const char* VERSION = "1.1.0";
 #ifdef OC_EMBED
 #include "embedded_profile.h"   // generated: static const char OC_EMBEDDED_PROFILE[]
 #else
@@ -179,14 +180,21 @@ static int usage()
         "  onecurve status                   show what the driver is running (+ fingerprint)\n"
         "  onecurve show <profile.ocp>       check a profile and print its fingerprint\n"
         "  onecurve export [out.ocp]         save what the driver is running as a profile\n"
-        "  onecurve import <file> [out.ocp]  convert a YeetMouse/leetmouse .cfg or Raw Accel settings.json\n"
+        "  onecurve import <file> [out.ocp]  convert another tool's curve (see below)\n"
         "  onecurve sim <profile.ocp> <dx> <dy> [reports]  print exact output counts\n"
+        "  onecurve compare <a.ocp> <b.ocp>  how far apart two profiles are (multiplier and counts)\n"
         "  onecurve off                      pass the mouse through unchanged\n"
 #ifdef _WIN32
         "  onecurve install <profile.ocp>    copy the profile to %%ProgramData%%\\OneCurve and re-apply it\n"
         "                                    at every logon, unlock and mouse plug-in (scheduled task)\n"
         "  onecurve uninstall                remove the scheduled task\n"
 #endif
+        "\nimport reads (format is detected; --from forces one):\n"
+        "  Raw Accel settings.json, YeetMouse .cfg/config.h, leetmouse config.h, maccel settings,\n"
+        "  Custom Curve Pro .ccurve / p1.dat, CustomCurve 4 profiles.json, libinput 'custom' curves\n"
+        "  (Hyprland/sway config), any 'speed value' point list (CSV/TSV); on Linux also the live\n"
+        "  driver: onecurve import yeetmouse|leetmouse|maccel\n"
+        "  options: --rate HZ  --dpi N  --profile NAME  --max-speed V  --velocity  --from FORMAT  --driver-math\n"
         "\nSame profile + same mouse DPI and polling rate = same cursor movement, count for count.\n",
         VERSION);
     return 2;
@@ -281,11 +289,34 @@ static int cmd_export(const char* out)
     return 0;
 }
 
-static int cmd_import(const std::string& in, const char* out)
+static int cmd_import(std::vector<std::string> a)
 {
+    ocimp::Options o;
+    std::string in, out;
+    for (size_t i = 1; i < a.size(); i++) {
+        auto val = [&](const char* what) -> std::string {
+            if (i + 1 >= a.size()) { say("error: %s needs a value\n", what); exit(2); }
+            return a[++i];
+        };
+        const std::string& k = a[i];
+        if (k == "--from") o.from = val("--from");
+        else if (k == "--profile") o.profile = val("--profile");
+        else if (k == "--rate") o.rate = atoi(val("--rate").c_str());
+        else if (k == "--dpi") o.dpi = atoi(val("--dpi").c_str());
+        else if (k == "--max-speed") o.max_speed = atof(val("--max-speed").c_str());
+        else if (k == "--velocity") o.velocity = true;
+        else if (k == "--driver-math") o.driver_math = true;
+        else if (k.size() > 1 && k[0] == '-' && k != "-") { say("error: unknown option %s\n", k.c_str()); return 2; }
+        else if (in.empty()) in = k;
+        else if (out.empty()) out = k;
+        else return usage();
+    }
+    if (in.empty()) return usage();
+    if (o.rate && (o.rate < OC_POLL_MIN || o.rate > OC_POLL_MAX)) { say("error: --rate must be %d..%d\n", OC_POLL_MIN, OC_POLL_MAX); return 2; }
     oc_profile p;
-    std::string err, notes;
-    if (!oc_import(in, p, err, notes)) { say("error: %s\n", err.c_str()); return 1; }
+    std::string err, source;
+    std::vector<std::string> notes, warnings;
+    if (!oc_import(in, o, p, source, notes, warnings, err)) { say("error: %s\n", err.c_str()); return 1; }
     std::string text = ocp::to_text(p);
     // the written text must reproduce the config exactly
     std::istringstream back(text);
@@ -294,17 +325,46 @@ static int cmd_import(const std::string& in, const char* out)
         say("internal error: profile text does not round-trip (%s)\n", err.c_str());
         return 1;
     }
-    if (out) {
+    FILE* info = out.empty() ? stderr : stdout;
+    if (!out.empty()) {
         std::ofstream f(out, std::ios::binary);
         f << text;
-        if (!f) { say("error: cannot write %s\n", out); return 1; }
-        say("wrote %s\n", out);
+        if (!f) { say("error: cannot write %s\n", out.c_str()); return 1; }
     } else {
         fputs(text.c_str(), stdout);
     }
-    if (!notes.empty()) fprintf(stderr, "%s", notes.c_str());
-    fprintf(stderr, "fingerprint %s\n", ocp::fingerprint_str(p.cfg).c_str());
+    fprintf(info, "read     %s\n", source.c_str());
+    for (auto& n : notes) fprintf(info, "note     %s\n", n.c_str());
+    for (auto& w : warnings) fprintf(info, "WARNING  %s\n", w.c_str());
+    if (!out.empty()) fprintf(info, "wrote    %s\n", out.c_str());
+    fprintf(info, "fingerprint %s\n", ocp::fingerprint_str(p.cfg).c_str());
     return 0;
+}
+
+static int cmd_compare(const std::vector<std::string>& a)
+{
+    std::string pa, pb;
+    double maxrel = -1;
+    for (size_t i = 1; i < a.size(); i++) {
+        if (a[i] == "--max" && i + 1 < a.size()) maxrel = atof(a[++i].c_str());
+        else if (pa.empty()) pa = a[i];
+        else if (pb.empty()) pb = a[i];
+        else return usage();
+    }
+    if (pb.empty()) return usage();
+    oc_profile A, B;
+    std::string err;
+    if (!ocp::load(pa, A, err) || !ocp::load(pb, B, err)) { say("error: %s\n", err.c_str()); return 1; }
+    if (A.cfg.polling_rate != B.cfg.polling_rate)
+        say("note: polling rates differ (%d vs %d Hz); compared at %d Hz\n", A.cfg.polling_rate, B.cfg.polling_rate, A.cfg.polling_rate);
+    if (!std::memcmp(&A.cfg, &B.cfg, sizeof(A.cfg))) { say("identical (fingerprint %s)\n", ocp::fingerprint_str(A.cfg).c_str()); return 0; }
+    occmp::Diff d = occmp::diff(A.cfg, B.cfg);
+    say("multiplier  max difference %.5f%% at %.4g counts/ms (%.9g vs %.9g)\n", d.max_rel * 100, d.at, d.a_at, d.b_at);
+    say("strokes     1000 reports of 1..200 counts: largest gap %lld counts (at %d counts/report: %lld vs %lld)\n",
+        d.max_counts, d.stroke_dx, d.stroke_a, d.stroke_b);
+    if (A.cfg.yx_ratio != B.cfg.yx_ratio || A.cfg.rotation_deg != B.cfg.rotation_deg || A.cfg.dist_mode != B.cfg.dist_mode)
+        say("note: Y/X ratio, rotation or speed mode differ too (only the X axis is compared above)\n");
+    return (maxrel >= 0 && d.max_rel > maxrel) ? 1 : 0;
 }
 
 static int cmd_sim(const std::string& path, int dx, int dy, int n)
@@ -478,9 +538,10 @@ int main(int argc, char** argv)
     else if (cmd == "status" && a.size() == 1) r = cmd_status();
     else if (cmd == "show" && a.size() == 2) r = cmd_show(a[1]);
     else if (cmd == "export" && a.size() <= 2) r = cmd_export(a.size() == 2 ? a[1].c_str() : nullptr);
-    else if (cmd == "import" && (a.size() == 2 || a.size() == 3)) r = cmd_import(a[1], a.size() == 3 ? a[2].c_str() : nullptr);
+    else if (cmd == "import" && a.size() >= 2) r = cmd_import(a);
     else if (cmd == "sim" && (a.size() == 4 || a.size() == 5)) r = cmd_sim(a[1], atoi(a[2].c_str()), atoi(a[3].c_str()), a.size() == 5 ? atoi(a[4].c_str()) : 1);
     else if (cmd == "off" && a.size() == 1) r = cmd_off();
+    else if (cmd == "compare" && a.size() >= 3) r = cmd_compare(a);
     else if (cmd == "simseq" && a.size() == 2) {   // stdin "dx dy" per report -> output counts
         oc_profile p; std::string err;
         if (!ocp::load(a[1], p, err)) { say("error: %s\n", err.c_str()); r = 1; }

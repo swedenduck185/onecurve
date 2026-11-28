@@ -1,0 +1,9 @@
+# maccel parameters (decimal), e.g. copied from the maccel TUI
+MODE = synchronous
+SENS_MULT = 1
+YX_RATIO = 1
+INPUT_DPI = 1600
+GAMMA = 1
+SMOOTH = 0.5
+MOTIVITY = 1.5
+SYNC_SPEED = 5

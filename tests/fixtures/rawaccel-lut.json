@@ -1,0 +1,10 @@
+{
+  "version": "1.7.1",
+  "defaultDeviceConfig": { "Use constant time interval based on polling rate": false,
+    "DPI (normalizes input speed unit: counts/ms -> in/s)": 0, "Polling rate Hz (keep at 0 for automatic adjustment)": 0 },
+  "profiles": [
+    { "name": "table", "Whole or horizontal accel parameters": { "mode": "lut", "Gain / Velocity": false,
+        "data": [0.0, 0.5, 10.0, 0.5, 30.0, 1.25, 60.0, 1.6, 100.0, 1.6] },
+      "Output DPI": 1000.0 }
+  ]
+}

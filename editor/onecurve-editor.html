@@ -183,6 +183,8 @@ $("smooth").onclick = () => {   // gentle 3-point smoothing of the interior y va
 };
 
 function fmt(v) { return (+v.toPrecision(8)).toString(); }
+// table points are single precision in the driver: 9 significant digits round-trip every float32 exactly
+function fmtPt(v) { return (+Math.fround(v).toPrecision(9)).toString(); }
 function toText() {
   const L = [];
   L.push("# OneCurve profile (made with onecurve-editor). Apply the same file on Windows and Linux:");
@@ -196,7 +198,7 @@ function toText() {
   L.push("curve = table");
   L.push(`table_output = ${$("out").value}`);
   L.push("points:");
-  for (const p of pts) L.push(`  ${fmt(p[0])} ${fmt(p[1])}`);
+  for (const p of pts) L.push(`  ${fmtPt(p[0])} ${fmtPt(p[1])}`);
   L.push("end", "");
   return L.join("\n");
 }
@@ -226,7 +228,7 @@ function load(text) {
     else if (k === "speed") $("mode").value = v;
     else if (k === "sens") $("sens").value = v;
     else if (k === "table_output") $("out").value = v;
-    else if (!keep.has(k) && !k.endsWith("_y")) ex.push(`${k} = ${v}`);
+    else if (!keep.has(k) && k !== "curve_y" && k !== "table_output_y") ex.push(`${k} = ${v}`);
   }
   if (np.length >= 2) pts = np;
   extra = ex;

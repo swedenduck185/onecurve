@@ -1,31 +1,29 @@
-{ lib, stdenv, src }:
+{ lib, stdenv, src, runTests ? false }:
 
 stdenv.mkDerivation {
   pname = "onecurve-cli";
-  version = "1.0.0";
+  version = "1.1.0";
   inherit src;
 
-  buildPhase = ''
-    runHook preBuild
-    $CC -O2 -ffp-contract=off -Icore -c core/oc_core.c -o oc_core.o
-    $CC -O2 -Icore -c core/oc_soft.c -o oc_soft.o
-    $CXX -O2 -std=c++20 -ffp-contract=off -Wno-changes-meaning \
-      -Icore -Icli -Ithird_party/rawaccel-common \
-      cli/main.cpp oc_core.o oc_soft.o -o onecurve
-    runHook postBuild
-  '';
+  makeFlags = [ "CC=${stdenv.cc.targetPrefix}cc" "CXX=${stdenv.cc.targetPrefix}c++" ];
+  buildFlags = [ "build/onecurve" ];
+
+  doCheck = runTests;
+  checkTarget = "test";
+  preCheck = "patchShebangs tests";
 
   installPhase = ''
     runHook preInstall
-    install -Dm755 onecurve $out/bin/onecurve
+    install -Dm755 build/onecurve $out/bin/onecurve
     install -Dm644 -t $out/share/onecurve/profiles profiles/*.ocp
-    install -Dm644 -t $out/share/onecurve editor/onecurve-editor.html README.md docs/VERIFICATION.md
+    install -Dm644 -t $out/share/onecurve editor/onecurve-editor.html README.md docs/VERIFICATION.md docs/IMPORTING.md
     runHook postInstall
   '';
 
   meta = {
-    description = "Apply one mouse curve with identical arithmetic on Windows (Raw Accel) and Linux";
+    description = "One mouse curve, bit-identical on Windows (Raw Accel) and Linux; imports Raw Accel, YeetMouse, maccel, Custom Curve and more";
     license = lib.licenses.gpl2Plus;
     mainProgram = "onecurve";
+    platforms = [ "x86_64-linux" ];
   };
 }

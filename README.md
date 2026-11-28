@@ -2,62 +2,36 @@
 
 **One mouse curve, bit-identical on Windows and Linux.**
 
-Same profile file + same mouse (DPI, polling rate) = the same output counts on
-both systems, count for count. Not "close", not "feels the same": the same
-integers reach the game.
+If you play on both systems, the same aim should land in the same place on
+both. OneCurve makes that true down to the last count: same profile file +
+same mouse settings = the same integers reach the game, report for report.
+Not "close", not "feels the same".
+
+Bring your curve with you: OneCurve imports from **Raw Accel, YeetMouse,
+leetmouse, maccel, Custom Curve Pro / CustomCurve, libinput (Hyprland, sway…)**
+and plain point lists.
 
 | | Windows | Linux |
 |---|---|---|
-| What applies the curve | the official, **signed** Raw Accel 1.7.x driver (`rawaccel.sys`) — anti-cheat friendly, no test-signing | `onecurve.ko`, a small kernel module |
-| How it's configured | `onecurve.exe` writes the driver directly (no .NET needed) | `onecurve` writes `/dev/onecurve` |
-| Profile | `my-curve.ocp` | the very same `my-curve.ocp` |
-
-## Why the result is identical
-
-The Windows driver is compiled by MSVC with `/fp:fast`, so its real arithmetic
-is *not* what the Raw Accel C++ source says. OneCurve's Linux module was written
-from the **driver's machine code** instead of the source: every floating-point
-step of `RawaccelCallback` and the lookup-table routine is reproduced in the
-same order, with the same rounding, including the two places where `/fp:fast`
-changed the math:
-
-* interpolation computes the knot spacing `b.x - a.x` in **single** precision
-  (`subss`), not double;
-* the output scale is `output_dpi * 0.001`, not `output_dpi / 1000`.
-
-The Linux side does this in exact software floating point (no FPU in the
-kernel), bit-exact with the SSE2 instructions Windows executes.
-
-Proof, not promise — see [docs/VERIFICATION.md](docs/VERIFICATION.md):
-
-* the **real signed `rawaccel.sys` machine code** is loaded and executed on
-  Linux and compared with OneCurve packet by packet: **200,040,147 packets over
-  40,000 random configurations, 0 output and 0 carry mismatches**;
-* a straight port of the Raw Accel C++ source disagrees with the real driver on
-  ~50% of packets (the `/fp:fast` effects cascade through the sub-pixel carry);
-* the software floating point matches SSE2 hardware on 300,000,000 random
-  cases × 16 operations;
-* negative controls: undo either `/fp:fast` quirk and the harness reports
-  thousands of mismatches.
-
-Both systems also use a **fixed report interval** (Raw Accel's "constant time
-interval based on polling rate"): measured USB timing differs between operating
-systems, a fixed interval does not.
+| applies the curve | the official, **signed** Raw Accel 1.7.x driver: anti-cheat friendly, no test-signing | `onecurve.ko`, a small kernel module |
+| configured by | `onecurve.exe` (talks to the driver directly, no .NET needed) | `onecurve` (through `/dev/onecurve`) |
+| profile | `my-curve.ocp` | the very same `my-curve.ocp` |
 
 ## Quick start
 
-1. Set the mouse to the same DPI and polling rate on both systems (on-board
-   profile is easiest).
-2. Make a profile — import one (`onecurve import settings.json my.ocp`,
-   `onecurve import yeetmouse.cfg my.ocp`) or edit
-   [profiles/ccp-exact.ocp](profiles/ccp-exact.ocp).
-3. **Windows**: install Raw Accel 1.7.x once (its `installer.exe`; you don't need
-   its GUI), then drag `my.ocp` onto `apply-profile.cmd` (or run
-   `onecurve install my.ocp` as administrator). A scheduled task re-applies it
-   at boot, logon, unlock and mouse plug-in.
-4. **Linux**: build and load the module, then `sudo onecurve apply my.ocp`.
-   NixOS: see below.
-5. Run `onecurve status` on both: the **fingerprints must match**.
+1. **Pin your mouse settings.** Set the same DPI and polling rate on both
+   systems (the mouse's on-board profile is easiest).
+2. **Get a profile.** Import your current curve (see below), or start from
+   [`profiles/ccp-exact.ocp`](profiles/ccp-exact.ocp) and edit it, or draw one
+   in the [editor](editor/onecurve-editor.html) (open it in a browser).
+3. **Windows.** Install [Raw Accel 1.7.x](https://github.com/RawAccelOfficial/rawaccel/releases)
+   once (run its `installer.exe`; you never need its GUI), then
+   `onecurve install my-curve.ocp` in an administrator terminal. A scheduled
+   task re-applies it at boot, logon, unlock and when a mouse is plugged in.
+4. **Linux.** Install the module and the tool (see [Linux](#linux)), then
+   `sudo onecurve apply my-curve.ocp`.
+5. **Check.** Run `onecurve status` on both systems. **The fingerprints must
+   match.**
 
 ```
 $ onecurve status
@@ -69,14 +43,102 @@ $ onecurve status
   fingerprint 9015-16fd-b95b-3d84
 ```
 
+## Import your curve
+
+```
+onecurve import <file> my-curve.ocp
+```
+
+The format is detected automatically. On Linux, `onecurve import yeetmouse`
+(or `leetmouse`, `maccel`) reads the curve straight from the running driver.
+
+| from | what to give it | result |
+|---|---|---|
+| **Raw Accel** | `settings.json` (next to `rawaccel.exe`) | lookup tables: **exact**. classic, natural, jump, power, synchronous: compiled with Raw Accel's own formula code |
+| **YeetMouse** | exported `.cfg`, `config.h`, or the live driver | every mode; LUT / custom curve: **exact** |
+| **leetmouse** | `config.h` or the live driver | linear accel with caps, pre/post scale |
+| **maccel** | the live driver, `/var/opt/maccel/resets`, or a `NAME = value` list | linear, natural, synchronous |
+| **Custom Curve Pro 3.x** | `p1.dat` (the driver's own table): **exact**; or a `.ccurve` | `.ccurve` rebuilt from its spline, within 0.012% of CCP's own samples |
+| **CustomCurve 4.x** | `profiles.json` (`%APPDATA%\CustomCurve`) | same spline model (`--profile NAME` picks one) |
+| **libinput** custom accel | a Hyprland/sway config, or any text with `custom <step> <points…>` | **exact** |
+| anything else | a CSV / text list of `speed value` pairs | **exact** (`--velocity` if the values are output speeds) |
+
+Every import tells you exactly what happened: which parts are exact, how far a
+compiled table is from the original curve (measured at every speed the driver
+can actually see), and anything that could not be carried over. Typical
+compiled-table deviation is 0.001–0.01%. [docs/IMPORTING.md](docs/IMPORTING.md)
+has the details for each tool.
+
+Useful options: `--rate HZ` (your polling rate), `--dpi N`, `--profile NAME`,
+`--max-speed V` (focus the table on speeds up to V counts/ms),
+`--driver-math` (YeetMouse/maccel: copy the old driver's fixed-point output
+instead of its formula — see below).
+
+**Import once, then copy that `.ocp` to the other system.** The file is the
+source of truth; don't re-import separately on each OS.
+
+`onecurve compare a.ocp b.ocp` shows how far apart two profiles are, both as a
+multiplier and in counts over real strokes.
+
+### Things worth knowing
+
+* **Measured vs fixed timing.** Raw Accel (default), YeetMouse, maccel and
+  libinput divide by the *measured* time between reports, which differs
+  between operating systems and USB stacks. OneCurve always uses a fixed
+  interval (Raw Accel's "constant time interval based on polling rate") on
+  both systems — that is part of what makes them identical. At a steady
+  polling rate the curve is the same.
+* **Old drivers that drift.** YeetMouse and maccel compute their curves in
+  fixed point. For some settings that drifts from their own formula (for
+  example maccel's synchronous curve falls back to 1.0× above roughly 500
+  counts/ms at its default settings, and YeetMouse has a sign bug in its
+  smoothness-0 synchronous clamp). OneCurve runs the drivers' own code during
+  import, tells you when that happens, and imports the formula unless you
+  pass `--driver-math`.
+* **Rounding.** YeetMouse and leetmouse round each report to the nearest
+  count; Raw Accel and OneCurve truncate. All of them carry the remainder, so
+  totals agree to within one count.
+* **Turn off the other acceleration.** Set your compositor/desktop
+  acceleration to flat with sensitivity 0, uninstall or blacklist YeetMouse /
+  leetmouse / maccel, and on Windows keep "Enhance pointer precision" off.
+
+## Why the result is identical
+
+The Windows driver is compiled by MSVC with `/fp:fast`, so its real
+arithmetic is *not* what the Raw Accel C++ source says. OneCurve's Linux module
+was written from the **driver's machine code** instead: every floating-point
+step of `RawaccelCallback` and the lookup routine is reproduced in the same
+order with the same rounding, including the two places where `/fp:fast`
+changed the math (knot spacing in single precision; `output_dpi * 0.001`
+instead of `/ 1000`). The kernel has no FPU, so this runs in exact software
+floating point that matches SSE2 bit for bit.
+
+Proof, not promise ([docs/VERIFICATION.md](docs/VERIFICATION.md)):
+
+* the **real signed `rawaccel.sys` machine code** is loaded and run on Linux
+  and compared with OneCurve packet by packet: **200,040,147 packets over
+  40,000 random configurations, 0 output and 0 carry mismatches**;
+* a straight port of the Raw Accel C++ source disagrees with the real driver
+  on ~50% of packets;
+* the software floating point matches SSE2 hardware on 300,000,000 random
+  cases × 16 operations.
+
+Raw Accel features that need `pow`/`exp`/`atan` *inside the driver*
+(formula curves, smoothing, angle snapping, directional weights, Lp norms)
+can't be bit-identical across two different math libraries. OneCurve
+compiles formula curves into a 257-point table at import time instead; the
+table then runs identically on both systems. Smoothing and angle snapping are
+dropped, with a warning.
+
 ## Commands
 
 ```
-onecurve apply <profile.ocp>      load the curve into the driver and verify the read-back
+onecurve apply <profile.ocp>      load the curve and verify the driver's read-back
 onecurve status                   what the driver is running, plus its fingerprint
-onecurve show <profile.ocp>       check a profile and print its fingerprint (offline)
+onecurve show <profile.ocp>       check a profile and print its fingerprint
+onecurve import <file> [out.ocp]  convert another tool's curve
 onecurve export [out.ocp]         save what the driver is running as a profile
-onecurve import <file> [out.ocp]  YeetMouse/leetmouse .cfg or Raw Accel settings.json
+onecurve compare <a> <b>          how far apart two profiles are
 onecurve sim <profile> <dx> <dy> [n]  exact output counts for n identical reports
 onecurve off                      pass-through (curve kept, disabled)
 onecurve install <profile.ocp>    (Windows) copy to %ProgramData%\OneCurve + scheduled task
@@ -85,7 +147,7 @@ onecurve uninstall                (Windows) remove the scheduled task
 
 ## Profiles (`.ocp`)
 
-Plain text, same file on both systems:
+Plain text, the same file on both systems:
 
 ```
 name = my curve
@@ -103,75 +165,72 @@ points:
 end
 ```
 
-Optional: `yx_ratio`, `left_ratio`, `up_ratio`, `rotation`, `speed_min`,
-`speed_max` (input speed clamp), `domain_x/y`, `range_x/y`, `dpi_normalize`
-(Raw Accel's device DPI), `points_y:` + `curve_y` for `speed = separate`.
-x is speed in counts/ms (in/s with `dpi_normalize`), up to 257 points; numbers
-are parsed exactly (decimal or C99 hex floats), so both systems get the same bits.
+x is speed in counts/ms (in/s with `dpi_normalize`), at most 257 points,
+linear between points and past the last one. Optional: `yx_ratio`,
+`left_ratio`, `up_ratio`, `rotation`, `speed_min`, `speed_max`, `domain_x/y`,
+`range_x/y`, `dpi_normalize`, `points_y:` + `curve_y` for `speed = separate`.
+Numbers are parsed exactly (decimal or C99 hex floats), so both systems get
+the same bits.
 
-### What is (and isn't) reproduced exactly
+## Windows
 
-Exact: lookup tables (sensitivity or velocity), no-accel, sensitivity / output
-DPI, Y/X ratio, left/up ratios, rotation, input speed clamp, domain and range
-weights, whole (euclidean or max) or per-axis speed, DPI normalisation, fixed
-report interval.
-
-Raw Accel features that need `pow`/`exp`/`atan`/`sin` *inside the driver*
-(classic/natural/jump/power/synchronous formulas, smoothing, angle snapping,
-directional range weights, Lp norms) cannot be made bit-identical because the
-two systems' math libraries differ in the last bit. OneCurve handles formulas by
-**compiling them into a 257-point table** with Raw Accel's own formula code at
-import time — the table, not the formula, then runs on both systems, so they
-still agree with each other exactly (the import reports how far the table is
-from the formula, typically < 0.1%). Smoothing and snapping are dropped with a
-warning.
+* Needs the **official Raw Accel 1.7.x driver**, signed by its authors and
+  accepted by common anti-cheats. Install it once with Raw Accel's
+  `installer.exe`. Don't run the Raw Accel GUI afterwards — it would overwrite
+  the settings (run `onecurve apply` again if you do).
+* `onecurve status` also checks the installed `rawaccel.sys` against the exact
+  build that was verified (Raw Accel 1.7.1, sha256 `8a62c4de…358d7`).
+* Why not a driver of our own? Windows kernel drivers must be signed through
+  Microsoft (EV certificate + attestation), and test-signed drivers are
+  blocked by anti-cheat. Raw Accel's signed driver is already everywhere, so
+  OneCurve makes Linux match *it*.
 
 ## Linux
 
-Any distro (kernel ≥ 6.11.7):
+Any distribution, kernel 6.1 or newer, 64-bit.
 
 ```
-cd linux && make && sudo insmod onecurve.ko      # or: dkms add . (dkms.conf included)
-sudo onecurve apply my.ocp
+make                                # the tool: build/onecurve
+sudo make install                   # -> /usr/local/bin/onecurve
+sudo linux/install-dkms.sh          # the module, rebuilt automatically on kernel updates
+sudo onecurve apply my-curve.ocp
 ```
 
-Unload YeetMouse/leetmouse first — two curve modules would stack.
-`/sys/module/onecurve/parameters/{fingerprint,stats}` show the active curve and
-counters. The module attaches to every mouse at the head of the input chain, so
-everything (libinput, games via evdev or relative pointer) sees the curve. Set
-the compositor's own acceleration to flat.
+(Without DKMS: `make module && sudo insmod linux/onecurve.ko`.)
 
-NixOS (flake):
+The module attaches to every mouse at the head of the input chain, so
+everything — libinput, X11, Wayland compositors, games reading evdev or
+relative pointer motion — sees the curve. Unload YeetMouse/leetmouse/maccel
+first; two curve modules would stack. To apply the profile at boot, run
+`onecurve apply` from a systemd unit (see `nix/module.nix` for one).
+`/sys/module/onecurve/parameters/{fingerprint,stats}` show the active curve
+and counters.
+
+**NixOS** (flake):
 
 ```nix
-inputs.onecurve.url = "github:<you>/onecurve";   # or git+file:///path/to/onecurve
-# in your modules:
+inputs.onecurve.url = "github:<owner>/onecurve";
+# in your configuration:
 imports = [ inputs.onecurve.nixosModules.default ];
 services.onecurve = { enable = true; profile = ./my-curve.ocp; };
 ```
 
-## Windows
-
-* Needs the **official Raw Accel 1.7.x driver** (signed by its authors and
-  accepted by common anti-cheats). Install it once with Raw Accel's
-  `installer.exe`. Do **not** run the Raw Accel GUI afterwards — it would
-  overwrite the settings (re-run `onecurve apply` if you do).
-* `onecurve status` also checks the installed `rawaccel.sys` against the exact
-  build that was verified (sha256 `8a62c4de…358d7`, Raw Accel 1.7.1).
-* Build from Linux with `windows/build.sh` (MinGW, static, no runtime DLLs).
-
-Why not a new driver of our own? A Windows kernel driver must be signed through
-Microsoft (EV certificate + attestation); test-signed drivers are blocked by
-anti-cheat. Raw Accel's signed driver is already everywhere, so OneCurve makes
-Linux match *it*.
-
-## Tests
+## Building and testing
 
 ```
-tests/run-all.sh /path/to/rawaccel.sys
+make            # Linux tool          make windows   # onecurve.exe (MinGW cross-compiler)
+make module     # kernel module       make test      # importer, fixture and soft-float checks
+make test-driver RAWACCEL_SYS=/path/to/rawaccel.sys   # + the real Windows driver vs OneCurve
 ```
+
+`windows/build.sh` builds the Windows tools with Nix, no other setup needed.
 
 ## Licence
 
 GPL-2.0-or-later (kernel module, tool). `core/` is GPL-2.0-or-later OR MIT.
-Raw Accel's headers in `third_party/rawaccel-common` are MIT (© a1xd).
+Bundled: Raw Accel's headers (`third_party/rawaccel-common`, MIT, © a1xd);
+YeetMouse's curve code (`third_party/yeetmouse`, GPL-2.0, with FixPointCS
+fixed-point math, MIT); maccel's curve code (`third_party/maccel`, GPL-2.0,
+with fixedptc, BSD-2). OneCurve is not affiliated with any of these projects;
+Custom Curve Pro is not open source, and nothing of it is included — its file
+formats are read for interoperability.

@@ -29,8 +29,20 @@
 
 #include "oc_core.h"
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 11, 7)
-#error "onecurve needs Linux 6.11.7 or newer (input handler ->events returning a count)"
+#ifndef CONFIG_64BIT
+#error "onecurve needs a 64-bit kernel (exact soft-float uses 128-bit integers)"
+#endif
+
+/*
+ * Linux 6.11 changed input_handler->events to take mutable values and return
+ * the new count; 6.11.7 added input_handle->handle_events. Older kernels pass
+ * the device's own value buffer as const, so we modify it in place there too
+ * (as YeetMouse/leetmouse do), but cannot add events to the frame.
+ */
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 11, 0)
+#define OC_EVENTS_RETURN_COUNT 1
+#else
+#define OC_EVENTS_RETURN_COUNT 0
 #endif
 
 struct oc_handle {
@@ -52,8 +64,8 @@ MODULE_PARM_DESC(skip_virtual, "Do not attach to virtual (uinput) mice");
 
 /* ------------------------------------------------------------- the hook */
 
-static unsigned int oc_events(struct input_handle *handle, struct input_value *vals,
-			      unsigned int count)
+static unsigned int oc_frame(struct input_handle *handle, struct input_value *vals,
+			     unsigned int count, bool can_grow)
 {
 	struct oc_handle *h = container_of(handle, struct oc_handle, handle);
 	struct input_dev *dev = handle->dev;
@@ -102,7 +114,7 @@ static unsigned int oc_events(struct input_handle *handle, struct input_value *v
 
 	/* Rotation can move an axis that had no event in this frame. */
 	if ((!vx && ox) || (!vy && oy)) {
-		if (count < dev->max_vals) {
+		if (can_grow && count < dev->max_vals) {
 			vals[count] = vals[count - 1];      /* move SYN_REPORT */
 			vals[count - 1].type = EV_REL;
 			vals[count - 1].code = vx ? REL_Y : REL_X;
@@ -114,6 +126,21 @@ static unsigned int oc_events(struct input_handle *handle, struct input_value *v
 	}
 	return count;
 }
+
+#if OC_EVENTS_RETURN_COUNT
+static unsigned int oc_events(struct input_handle *handle, struct input_value *vals,
+			      unsigned int count)
+{
+	return oc_frame(handle, vals, count, true);
+}
+#else
+static void oc_events(struct input_handle *handle, const struct input_value *vals,
+		      unsigned int count)
+{
+	/* vals is the input_dev's own buffer; later handlers read it after us */
+	oc_frame(handle, (struct input_value *)vals, count, false);
+}
+#endif
 
 static bool oc_match(struct input_handler *handler, struct input_dev *dev)
 {
@@ -135,7 +162,9 @@ static int oc_register_handle_head(struct input_handle *handle)
 	struct input_dev *dev = handle->dev;
 	int error;
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 11, 7)
 	handle->handle_events = handler->events;
+#endif
 	error = mutex_lock_interruptible(&dev->mutex);
 	if (error)
 		return error;

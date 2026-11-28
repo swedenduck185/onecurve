@@ -1,0 +1,64 @@
+{
+  "Profiles": [
+    {
+      "Name": "New Profile",
+      "XCurve": {
+        "LeftSlopeMode": "Flat",
+        "CustomLeftSlope": 0,
+        "RightSlopeMode": "Linear",
+        "CustomRightSlope": 0,
+        "Points": [
+          "0|0.5|0.5",
+          "20|0.9|0.5",
+          "50|1|0.5"
+        ]
+      },
+      "RotationMode": "Both",
+      "RotationHorizontal": 0,
+      "RotationVertical": 0,
+      "AngleSnappingHorizontal": 0,
+      "AngleSnappingVertical": 0,
+      "InputSpeedMetric": "Euclidean",
+      "InputSmoothingTimeMs": 0,
+      "HandAccelScale": 0,
+      "BiasMode": 0,
+      "OutputSmoothingTimeMs": 0,
+      "InvertHorizontal": false,
+      "InvertVertical": false,
+      "UseFixedTiming": false,
+      "UseMouseDpi": false,
+      "NormalizeOutput": false
+    },
+    {
+      "Name": "custom curve",
+      "XCurve": {
+        "LeftSlopeMode": "Flat",
+        "CustomLeftSlope": 0,
+        "RightSlopeMode": "Custom",
+        "CustomRightSlope": 0,
+        "Points": [
+          "0|0.19757863143253646|0.5",
+          "12|0.19757863143253646|0.5|e",
+          "34.13814614201084|0.19757863143253646|0.5",
+          "40.610318503364155|0.669392236129093|0.5",
+          "142.10884374598103|0.669392236129093|0.5|e"
+        ]
+      },
+      "RotationMode": "Both",
+      "RotationHorizontal": 0,
+      "RotationVertical": 0,
+      "AngleSnappingHorizontal": 0,
+      "AngleSnappingVertical": 0,
+      "InputSpeedMetric": "Euclidean",
+      "InputSmoothingTimeMs": 0,
+      "HandAccelScale": 0,
+      "BiasMode": 0,
+      "OutputSmoothingTimeMs": 0,
+      "InvertHorizontal": false,
+      "InvertVertical": false,
+      "UseFixedTiming": false,
+      "UseMouseDpi": false,
+      "NormalizeOutput": false
+    }
+  ]
+}

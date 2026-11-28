@@ -1,0 +1,27 @@
+{
+  "### Accel modes ###": "classic | jump | natural | synchronous | power | lut | noaccel",
+  "version": "1.7.1",
+  "defaultDeviceConfig": {
+    "disable": false,
+    "Use constant time interval based on polling rate": true,
+    "DPI (normalizes input speed unit: counts/ms -> in/s)": 1600,
+    "Polling rate Hz (keep at 0 for automatic adjustment)": 1000,
+    "Minimum time between polls": 0.1,
+    "Maximum time between polls": 100.0
+  },
+  "profiles": [
+    {
+      "name": "natural gain",
+      "Whole/combined accel (set false for 'by component' mode)": true,
+      "Whole or horizontal accel parameters": {
+        "mode": "natural", "Gain / Velocity": true, "inputOffset": 2.0, "outputOffset": 0.0,
+        "acceleration": 0.005, "decayRate": 0.06, "gamma": 1.0, "motivity": 1.5, "exponentClassic": 2.0,
+        "scale": 1.0, "exponentPower": 0.05, "limit": 2.0, "syncSpeed": 5.0, "smooth": 0.5,
+        "Cap / Jump": { "x": 15.0, "y": 1.5 }, "Cap mode": "output", "data": []
+      },
+      "Output DPI": 800.0,
+      "Y/X output DPI ratio (vertical sens multiplier)": 1.0
+    }
+  ],
+  "devices": []
+}

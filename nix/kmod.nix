@@ -4,7 +4,7 @@
 
 stdenv.mkDerivation {
   pname = "onecurve";
-  version = "1.0.0-${kernel.version}";
+  version = "1.1.0-${kernel.version}";
   inherit src;
 
   nativeBuildInputs = kernel.moduleBuildDependencies;

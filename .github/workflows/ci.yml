@@ -1,0 +1,52 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: sudo apt-get update && sudo apt-get install -y g++ make linux-headers-$(uname -r)
+      - name: Build
+        run: make
+      - name: Tests (importers, fixtures, soft float)
+        run: make test
+      - name: Real rawaccel.sys vs OneCurve
+        run: |
+          curl -fsSL -o ra.zip https://github.com/RawAccelOfficial/rawaccel/releases/download/v1.7.1/RawAccel_v1.7.1.zip
+          unzip -q ra.zip RawAccel/driver/rawaccel.sys
+          echo "8a62c4deef2774b43a7363b352eda79897533a1080c9c26ffeff0559e43358d7  RawAccel/driver/rawaccel.sys" | sha256sum -c
+          tests/run-all.sh RawAccel/driver/rawaccel.sys 20000000 1000 5000
+      - name: Kernel module
+        run: make module
+      - uses: actions/upload-artifact@v4
+        with:
+          name: onecurve-linux
+          path: build/onecurve
+
+  windows:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: MinGW
+        run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64
+      - name: Build onecurve.exe
+        run: make windows
+      - uses: actions/upload-artifact@v4
+        with:
+          name: onecurve-windows
+          path: |
+            build/onecurve.exe
+            build/onecurve-silent.exe
+
+  nix:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+      - name: Package, tests and module
+        run: nix build -L .#checks.x86_64-linux.tests .#checks.x86_64-linux.kmod
